@@ -309,6 +309,8 @@ export default function Historify() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [showSearchResults, setShowSearchResults] = useState(false)
   const searchContainerRef = useRef<HTMLDivElement>(null)
+  const [selectedSearchKeys, setSelectedSearchKeys] = useState<Set<string>>(new Set())
+  const [isAddingSelected, setIsAddingSelected] = useState(false)
 
   // Download settings
   const [selectedInterval, setSelectedInterval] = useState<string>('D')
@@ -1071,7 +1073,55 @@ export default function Historify() {
       setIsBulkAdding(false)
     }
   }
+  const toggleSearchKey = (key: string) => {
+    setSelectedSearchKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
+  const handleAddSelectedSearch = async () => {
+    const symbols = searchResults
+      .filter((r) => selectedSearchKeys.has(`${r.symbol}-${r.exchange}`))
+      .map((r) => ({ symbol: r.symbol, exchange: r.exchange }))
+
+    if (symbols.length === 0) return
+
+    setIsAddingSelected(true)
+    try {
+      const csrfToken = await fetchCSRFToken()
+      const response = await fetch('/historify/api/watchlist/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+        credentials: 'include',
+        body: JSON.stringify({ symbols }),
+      })
+      const data = await readJsonReply(response)
+      if (data.status === 'success') {
+        let summary = `Added ${data.added} symbol${data.added === 1 ? '' : 's'}`
+        if (data.skipped > 0) summary += `, ${data.skipped} already in watchlist`
+        showToast.success(summary, 'historify')
+        setSelectedSearchKeys(new Set())
+        setNewSymbol('')
+        setShowSearchResults(false)
+        if (data.added > 0) {
+          loadWatchlist()
+          loadStats()
+        }
+      } else {
+        showToast.error(data.message || 'Failed to add selected symbols', 'historify')
+      }
+    } catch {
+      showToast.error('Failed to add selected symbols', 'historify')
+    } finally {
+      setIsAddingSelected(false)
+    }
+  }
+
+
+  
   // FNO Discovery functions (disabled for now)
   // const loadFnoUnderlyings = async () => {
   //   try {
@@ -1770,25 +1820,65 @@ export default function Historify() {
                           className="h-9"
                         />
                         {showSearchResults && searchResults.length > 0 && (
-                          <div className="absolute top-full left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-lg z-50 max-h-60 overflow-auto">
-                            {searchResults.map((result) => (
-                              <div
-                                key={`${result.symbol}-${result.exchange}`}
-                                className="px-3 py-2 hover:bg-muted cursor-pointer"
-                                onClick={() => {
-                                  setNewSymbol(result.symbol)
-                                  setNewExchange(result.exchange)
-                                  setShowSearchResults(false)
-                                }}
-                              >
-                                <div className="font-medium">{result.symbol}</div>
-                                <div className="text-xs text-muted-foreground">
-                                  {result.name} - {result.exchange}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
+  <div className="absolute top-full left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-lg z-50 max-h-60 flex flex-col">
+    <div className="overflow-auto flex-1">
+      {searchResults.map((result) => {
+        const key = `${result.symbol}-${result.exchange}`
+        const isChecked = selectedSearchKeys.has(key)
+        return (
+          <div
+            key={key}
+            className="px-3 py-2 hover:bg-muted cursor-pointer flex items-center gap-2"
+            onClick={() => {
+              setNewSymbol(result.symbol)
+              setNewExchange(result.exchange)
+              setShowSearchResults(false)
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={isChecked}
+              onClick={(e) => e.stopPropagation()}
+              onChange={() => toggleSearchKey(key)}
+              className="h-3.5 w-3.5 accent-primary cursor-pointer"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">{result.symbol}</div>
+              <div className="text-xs text-muted-foreground truncate">
+                {result.name} - {result.exchange}
+              </div>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+    {selectedSearchKeys.size > 0 && (
+      <div className="p-2 border-t border-border bg-popover flex items-center justify-between gap-2">
+        <button
+          type="button"
+          className="text-xs text-muted-foreground hover:text-foreground"
+          onClick={(e) => {
+            e.stopPropagation()
+            setSelectedSearchKeys(new Set())
+          }}
+        >
+          Clear ({selectedSearchKeys.size})
+        </button>
+        <Button
+          size="sm"
+          disabled={isAddingSelected}
+          onClick={(e) => {
+            e.stopPropagation()
+            handleAddSelectedSearch()
+          }}
+        >
+          {isAddingSelected ? 'Adding...' : `Add selected (${selectedSearchKeys.size})`}
+        </Button>
+      </div>
+    )}
+  </div>
+)}
+
                       </div>
                       <Select value={newExchange} onValueChange={setNewExchange}>
                         <SelectTrigger className="w-full sm:w-28 h-9">
@@ -2068,25 +2158,65 @@ export default function Historify() {
                         className="h-9"
                       />
                       {showSearchResults && searchResults.length > 0 && (
-                        <div className="absolute top-full left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-lg z-50 max-h-60 overflow-auto">
-                          {searchResults.map((result) => (
-                            <div
-                              key={`${result.symbol}-${result.exchange}`}
-                              className="px-3 py-2 hover:bg-muted cursor-pointer"
-                              onClick={() => {
-                                setNewSymbol(result.symbol)
-                                setNewExchange(result.exchange)
-                                setShowSearchResults(false)
-                              }}
-                            >
-                              <div className="font-medium">{result.symbol}</div>
-                              <div className="text-xs text-muted-foreground">
-                                {result.name} - {result.exchange}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+  <div className="absolute top-full left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-lg z-50 max-h-60 flex flex-col">
+    <div className="overflow-auto flex-1">
+      {searchResults.map((result) => {
+        const key = `${result.symbol}-${result.exchange}`
+        const isChecked = selectedSearchKeys.has(key)
+        return (
+          <div
+            key={key}
+            className="px-3 py-2 hover:bg-muted cursor-pointer flex items-center gap-2"
+            onClick={() => {
+              setNewSymbol(result.symbol)
+              setNewExchange(result.exchange)
+              setShowSearchResults(false)
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={isChecked}
+              onClick={(e) => e.stopPropagation()}
+              onChange={() => toggleSearchKey(key)}
+              className="h-3.5 w-3.5 accent-primary cursor-pointer"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">{result.symbol}</div>
+              <div className="text-xs text-muted-foreground truncate">
+                {result.name} - {result.exchange}
+              </div>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+    {selectedSearchKeys.size > 0 && (
+      <div className="p-2 border-t border-border bg-popover flex items-center justify-between gap-2">
+        <button
+          type="button"
+          className="text-xs text-muted-foreground hover:text-foreground"
+          onClick={(e) => {
+            e.stopPropagation()
+            setSelectedSearchKeys(new Set())
+          }}
+        >
+          Clear ({selectedSearchKeys.size})
+        </button>
+        <Button
+          size="sm"
+          disabled={isAddingSelected}
+          onClick={(e) => {
+            e.stopPropagation()
+            handleAddSelectedSearch()
+          }}
+        >
+          {isAddingSelected ? 'Adding...' : `Add selected (${selectedSearchKeys.size})`}
+        </Button>
+      </div>
+    )}
+  </div>
+)}
+
                     </div>
                     <Select value={newExchange} onValueChange={setNewExchange}>
                       <SelectTrigger className="w-full sm:w-28 h-9">
